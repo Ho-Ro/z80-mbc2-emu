@@ -198,7 +198,7 @@ impl Machine for Mbc2Machine {
                     }
                 }
                 0x0d => { // SETBANK
-                    if value <= 2 {
+                    if value <= 14 { // 512 KB memory setup with 1 common and 15 banks
                         self.bank = value
                     }
                 },
@@ -249,7 +249,7 @@ impl Machine for Mbc2Machine {
                 _ => implemented = false,
             }
             if !implemented {
-                println!("<<{}({:#04x}) not implemented>>",
+                println!("\t>> {}({:#04x}) not implemented >>",
                     opcode_name(self.opcode), self.opcode);
                 self.opcode = OPCODE_NOP;
                 // self.quit = true;
@@ -258,7 +258,7 @@ impl Machine for Mbc2Machine {
                     && self.opcode != 0x01
                     && self.opcode != 0x0d
                     && (self.opcode != 0x0c || self.io_byte_count == 1) {
-                println!("<< {} (0x{:02X}) -> {} >>",
+                println!("\t>> {} (0x{:02X}) -> {} >>",
                     opcode_name(self.opcode), value, self.fs.get_last_error());
             }
 
@@ -447,7 +447,7 @@ impl Machine for Mbc2Machine {
             };
 
             if !implemented {
-                println!("<<{}({:#04x}) not implemented>>",
+                println!("\t<< {} ({:#04x}) not implemented <<",
                     opcode_name(self.opcode), self.opcode);
                 self.opcode = OPCODE_NOP;
                 // self.quit = true;
@@ -455,7 +455,7 @@ impl Machine for Mbc2Machine {
                     && self.opcode != OPCODE_NOP
                     && self.opcode != 0x83
                     && (self.opcode != 0x86 || self.io_byte_count == 1) {
-                println!("<<{} -> {:#04x}, {}>>",
+                println!("\t<< {} -> {:#04x}, {} <<",
                 opcode_name(self.opcode), value, self.fs.get_last_error());
             }
             value
