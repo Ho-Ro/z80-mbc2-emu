@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io::{Write, stdout};
 use std::time::Duration;
 
@@ -7,7 +8,9 @@ use crossterm::queue;
 use crossterm::style;
 
 pub struct Console {
-    next_char: Option<u8>,
+    // One key event can produce two bytes (Home/End = ^Q ^S / ^Q ^D),
+    // while the machine reads the console one byte at a time.
+    pending: VecDeque<u8>,
 }
 
 impl Console {
@@ -15,50 +18,44 @@ impl Console {
         terminal::enable_raw_mode().unwrap();
 
         Console {
-            next_char: None,
+            pending: VecDeque::new(),
         }
     }
 }
 
 impl Console {
     pub fn status(&mut self) -> bool {
-        match self.next_char {
-            Some(_) => true,
-            None => {
-                loop {
-                    if event::poll(Duration::from_nanos(100)).unwrap() {
-                        let event = event::read().unwrap();
-                        let some_ch = event_to_char(event);
-                        if let Some(ch) = some_ch {
-                            self.next_char = Some(ch);
-                            break true
-                        }
-                        // The event is not a valid char, ignore and retry
-                    } else {
-                        break false
-                    }
+        if !self.pending.is_empty() {
+            return true;
+        }
+        loop {
+            if event::poll(Duration::from_nanos(100)).unwrap() {
+                let event = event::read().unwrap();
+                append_event(event, &mut self.pending);
+                if !self.pending.is_empty() {
+                    return true;
                 }
+                // The event was not a valid key, ignore and retry.
+            } else {
+                return false;
             }
         }
     }
 
     pub fn read(&mut self) -> u8 {
-        match self.next_char {
-            Some(ch) => {
-                self.next_char = None;
-                ch
-            },
-            None => {
-                loop {
-                    let event = event::read().unwrap();
-                    let some_ch = event_to_char(event);
-                    if let Some(ch) = some_ch {
-                        break ch;
-                    }
-                    // The event is not a valid char, ignore and retry
+        if self.pending.is_empty() {
+            // Preserve the original blocking semantics: the ^_^_ exit
+            // detection in the machine reads a second byte without checking
+            // status() first.
+            loop {
+                let event = event::read().unwrap();
+                append_event(event, &mut self.pending);
+                if !self.pending.is_empty() {
+                    break;
                 }
             }
         }
+        self.pending.pop_front().unwrap()
     }
 
     pub fn put(&mut self, ch: u8) {
@@ -73,42 +70,45 @@ impl Drop for Console {
     }
 }
 
-fn event_to_char(event: event::Event) -> Option<u8> {
-    let a = match event {
-        event::Event::Key(k) => match k.code {
+/// Map a crossterm key event to the WordStar control codes CP/M expects.
+fn append_event(event: event::Event, out: &mut VecDeque<u8>) {
+    if let event::Event::Key(k) = event {
+        match k.code {
             event::KeyCode::Char(c) => {
                 if k.modifiers == event::KeyModifiers::NONE ||
                         k.modifiers == event::KeyModifiers::SHIFT {
                     if ' ' <= c && c <= '~' {
                         // Valid ASCII, not control, char
-                        Some(c as u8)
-                    } else {
-                        None
+                        out.push_back(c as u8);
                     }
                 } else if k.modifiers == event::KeyModifiers::CONTROL {
                     if '`' <= c && c <= '~' {
                         // Valid control range
-                        Some(c as u8 - '`' as u8)
-                    } else {
-                        None
+                        out.push_back(c as u8 - '`' as u8);
                     }
-                } else {
-                    None
                 }
-            },
-            event::KeyCode::Backspace => Some(127),
-            event::KeyCode::Enter => Some(13),
-            event::KeyCode::Left =>  Some(8),
-            event::KeyCode::Right => Some(12),
-            event::KeyCode::Up => Some(11),
-            event::KeyCode::Down => Some(10),
-            event::KeyCode::Home => Some(30),
-            event::KeyCode::Tab => Some(9),
-            event::KeyCode::Esc => Some(27),
-            _ => None, // We ignore: End, PageUp, PageDown, BackTab, Delete, Insert, F(n)
-        },
-        _ => None, // Not a keyboard event, ignore.
-    };
-
-    a
+            }
+            event::KeyCode::Up => out.push_back(0x05),    // Cursor Up    ^E
+            event::KeyCode::Down => out.push_back(0x18),  // Cursor Down  ^X
+            event::KeyCode::Right => out.push_back(0x04), // Cursor Right ^D
+            event::KeyCode::Left => out.push_back(0x13),  // Cursor Left  ^S
+            event::KeyCode::PageUp => out.push_back(0x12),   // Page Up    ^R
+            event::KeyCode::PageDown => out.push_back(0x03), // Page Down  ^C
+            event::KeyCode::Home => {                       // Home       ^Q ^S
+                out.push_back(0x11);
+                out.push_back(0x13);
+            }
+            event::KeyCode::End => {                        // End        ^Q ^D
+                out.push_back(0x11);
+                out.push_back(0x04);
+            }
+            event::KeyCode::Delete => out.push_back(0x07),  // Delete Right ^G
+            event::KeyCode::Insert => out.push_back(0x16),  // Insert toggle ^V
+            event::KeyCode::Backspace => out.push_back(0x08), // Delete Left ^H
+            event::KeyCode::Enter => out.push_back(13),
+            event::KeyCode::Tab => out.push_back(9),
+            event::KeyCode::Esc => out.push_back(27),
+            _ => {} // BackTab, F(n), media keys, etc.
+        }
+    }
 }
