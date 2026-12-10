@@ -14,7 +14,7 @@ use self::images::*;
 
 // Welcome message
 const WELCOME: &'static str =
-"z80-mbc2-emu https://github.com/SvenMb/z80-mbc2-emu
+"z80-mbc2-emu https://github.com/Ho-Ro/z80-mbc2-emu
 Emulation of the Z80-MBC2-NG, https://github.com/Ho-Ro/Z80-MBC2
 
 Press ^_^_ (double CTRL UNDERLINE) to return to host\n";
@@ -23,19 +23,23 @@ Press ^_^_ (double CTRL UNDERLINE) to return to host\n";
 fn main() {
     println!("{}", WELCOME);
 
-    let image = select_image();
+    let startup = parse_args();
 
     // Init device
     let mut machine = Mbc2Machine::new();
     let mut cpu = Cpu::new_z80();
 
-    // Load the image
-    if !load_image(&mut machine, &image) {
-        return;
-    }
+    // Load the image and get its entry point
+    let address = match load_startup(&mut machine, &startup) {
+        Some(address) => address,
+        None => return,
+    };
 
-    machine.set_disk_set(image.disk_set);
-    cpu.registers().set_pc(image.address);
+    match startup.source {
+        BootSource::Image(image) => machine.set_disk_set(image.disk_set),
+        _ => machine.set_disk_set(startup.disk_set),
+    }
+    cpu.registers().set_pc(address);
     cpu.set_trace(false);
     //machine.trace = true;
 
